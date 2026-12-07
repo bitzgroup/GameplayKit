@@ -44,6 +44,14 @@ Two deviation categories recur throughout and are called out once here rather th
 - Typed component lookup (`GKEntity.component<T>()`, `GKComponentSystem<T>()`) uses reified
   generics instead of Obj-C's `Class` parameter; lookup matches the *exact* runtime class, same as
   GameplayKit (a subclass component is not found by its superclass's type).
+- **No `copy()` on `GKEntity` or `GKComponent`.** Apple's `NSCopying` there is no basis for
+  copying a prototype entity (verified on iOS/tvOS simulators, recorded in the tic-tac-toe sample's
+  `GameplayKitParity` probes). An entity holding any component the game defines, or any entity
+  subclass the game defines, copies to `nil`, which crashes a Swift caller. An entity made only of
+  GameplayKit/SpriteKit classes copies as if archived: a `GKSKNodeComponent`'s node is duplicated,
+  but an agent loses its position and speeds. A component copied alone is a new, unattached
+  instance with none of the original's state. To copy entities, write a factory or a `copy()` of
+  your own on your entity and component classes.
 
 ## State machines (`GKState`, `GKStateMachine`)
 
@@ -73,17 +81,26 @@ Two deviation categories recur throughout and are called out once here rather th
   draw from `lowestValue..min(highestValue, upperBound - 1)` straight from the random source, for
   every subclass — a Gaussian distribution is uniform here too, and a shuffled distribution's bag
   is left alone. An `upperBound` not above `lowestValue` throws `IllegalArgumentException` (Apple:
-  `NSInvalidArgumentException`). (Previously it was `nextInt().coerceAtMost(upperBound - 1)`,
+  `NSInvalidArgumentException`). (Before 0.3.0 it was `nextInt().coerceAtMost(upperBound - 1)`,
   which piled every excess draw onto the top value.)
 - `GKShuffledDistribution` never draws the same value twice in a row: besides producing every value
   once per cycle, a new cycle never starts with the value the previous one ended on — Apple's
   behavior, verified the same way.
 
-## Spatial partitioning (`GKQuadtree`, `GKOctree`)
+## Spatial partitioning (`GKQuadtree`, `GKOctree`, `GKRTree`)
 
-- **`GKRTree` is not implemented yet** (with `GKRTreeSplitStrategy`) — planned; see
-  `docs/PARITY_GAP_PLAN.md` (G2).
-- Both relax Apple's `ElementType: AnyObject` constraint to Kotlin's `Any`, so value/data classes
+- `GKRTree` matches Apple's observed behavior (verified on iOS/tvOS simulators, recorded in the
+  tic-tac-toe sample's `GameplayKitParity` probes): a query returns only elements whose rect it
+  fully contains, not every one it intersects; an element can be added more than once; removal
+  looks only inside child nodes whose bounds contain the rect passed, and there removes the
+  element's first record whatever its rect. Its methods are `add`/`remove`/`elements`, like
+  `GKQuadtree`'s, rather than Apple's `addElement`/`removeElement`/`elements(inBoundingRectMin:)`.
+  `maxNumberOfChildren` below 2 throws `IllegalArgumentException` (Apple's crashes on the second
+  insert). *Result order is not Apple's* once the tree has split: the split strategies are the
+  textbook algorithms (halving, Guttman's linear and quadratic, the R*-tree split), since Apple
+  doesn't document its own; while every element fits in one node, results come in insertion
+  order, as on Apple.
+- All three relax Apple's `ElementType: AnyObject` constraint to Kotlin's `Any`, so value/data classes
   can be stored directly rather than requiring a reference-type wrapper — consistent with this
   library's idiomatic-Kotlin design principle.
 
@@ -102,16 +119,21 @@ Two deviation categories recur throughout and are called out once here rather th
   locks match Apple's observed behavior (verified on iOS/tvOS simulators): a lock is one-way,
   keeps only a connection that exists when obstacles change, and never creates one; adding or
   removing obstacles reconnects every node, those linked in from outside included.
-- `GKMeshGraph` is not generic over a custom node subclass — GameplayKit's `GKMeshGraph<NodeType>`
-  supports one via Obj-C's dynamic class-based construction, which Kotlin has no equivalent for.
-  Triangulation uses the classic Bowyer-Watson algorithm (*contract-conformant, not
+- Apple's `nodeClass:` initializers for `GKGridGraph`, `GKMeshGraph` and `GKObstacleGraph` are a
+  `nodeFactory` constructor parameter instead (pass a subclass's constructor, e.g. `::MyNode`),
+  since Kotlin can't construct a type from a class object. The graphs aren't generic, so lookups
+  return the base node type; cast back. As on Apple (verified on iOS/tvOS simulators), only the
+  nodes a graph builds itself come from the factory: a plain node can still join a grid built of
+  a subclass. (In Swift, the generic argument alone doesn't pick the class either — only
+  `nodeClass:` does.) `classForGenericArgument(at:)` has no counterpart.
+- `GKMeshGraph` triangulation uses the classic Bowyer-Watson algorithm (*contract-conformant, not
   bit-identical*: a valid Delaunay triangulation of the input points, not necessarily matching
   Apple's own triangulator's exact edge choices on degenerate/co-circular inputs).
 - `GKGraph.remove` cuts every connection to or from the removed nodes, and `GKGridGraph.remove`
   also clears their position lookup; `GKGridGraph.connectNodeToAdjacentNodes` adds the node to the
   graph, and `node(position)` never finds a node outside the grid — all as Apple's does (verified
   on iOS/tvOS simulators, recorded in the tic-tac-toe sample's `GameplayKitParity` probes).
-  Previously, removal only unregistered the nodes, so pathfinding still routed through them.
+  Before 0.3.0, removal only unregistered the nodes, so pathfinding still routed through them.
 - `GKPath`'s 3D variant is out of scope; only the 2D polygonal path used by follow/stay-on-path
   goals is implemented.
 
@@ -120,10 +142,23 @@ Two deviation categories recur throughout and are called out once here rather th
 - `GKCompositeBehavior` sums its member behaviors' forces by weight, as Apple's does (verified on
   iOS/tvOS simulators). Unlike Apple, where an agent whose composite also has goals of its own
   crashes on update, those goals are simply added to the sum.
-- **Not implemented yet:** `GKSphereObstacle` (G3, the 3D obstacle
-  for `GKAgent3D` avoidance) — planned; see `docs/PARITY_GAP_PLAN.md`.
+- `GKGoal.toAvoidObstacles` places obstacles as Apple does (verified on iOS/tvOS simulators):
+  Apple keeps every agent in one 3D space where a 2D (x, y) is (x, 0, y), so a `GKAgent3D` avoids a
+  `GKCircleObstacle` at (x, y) as the sphere at (x, 0, y), and a `GKAgent2D` avoids a
+  `GKSphereObstacle` at (x, y, z) as the circle at (x, z). (Before 0.5.0, a 3D agent avoided a circle as
+  an infinite cylinder along z, and spheres didn't exist.) A `GKPolygonObstacle` is avoided as its
+  bounding circle.
 - `GKAgent2D`/`GKAgent3D` share one internal `Vector3` position/velocity/heading simulation, so
   steering is implemented once for both dimensions rather than twice.
+- Agent state matches Apple's observed behavior (verified on iOS/tvOS simulators): velocity is
+  always the heading times `speed`, so setting `speed` or `rotation` moves it, and a negative
+  `speed` points it backward; `speed` is capped at `maxSpeed` only on the next update. Defaults are
+  Apple's — `maxSpeed` 1, `maxAcceleration` 1, `mass` 1, `radius` 0.5 — and a new `GKAgent2D` heads
+  along +y (`rotation` π/2, read back in `0 until 2π`), a new `GKAgent3D` along +z. (Up to 0.4.0,
+  `speed` was only a reading, every tunable defaulted to 0 so a default agent never moved, and
+  both agents headed along +x.) Apple's `velocity` is read-only; the setters remain, deprecated,
+  and set `rotation` and `speed`. A `mass` of 0 or less disables steering here; Apple's agent
+  positions turn NaN.
 - `GKAgent3D.rotation` is a normalized forward-direction `Vector3`, not GameplayKit's `simd_quatf`
   — no other API in this port needs roll around the forward axis, so a full quaternion type wasn't
   judged worth introducing for this one property.
@@ -196,10 +231,24 @@ Two deviation categories recur throughout and are called out once here rather th
 - `GKNoise` samples single-precision `Vector3` positions; see "No SIMD vector types" above.
 - Not implemented: the `gradientColors`-based constructor/property (tied to `UIColor`/`NSColor`, no
   Android equivalent wired into this library).
-- **Not implemented yet, planned:** `remapValues(toCurveWithControlPoints:)`/
-  `remapValues(toTerracesWithPeaks:terracesInverted:)` (G7 — pure value transforms, so part of the
-  algorithmic core after all, despite having been classed as rendering-adjacent in Phase 10) and
-  the `componentNoises:selectionNoise:` constructors (G6). See `docs/PARITY_GAP_PLAN.md`.
+- **Sampled values are clamped to `-1..1`**, as on GameplayKit (verified on iOS/tvOS simulators):
+  `GKNoise.value(at:)` and `GKNoiseMap` clamp what they return, while every operation works on
+  unclamped values — a constant `3` plus a constant `-2.5` samples as `0.5`. (Before 0.5.0 nothing
+  was clamped, so e.g. a constant `2.5` sampled as `2.5` instead of `1`.)
+- **`GKNoise(componentNoises, selectionNoise, componentBoundaries, boundaryBlendDistances)`**
+  matches GameplayKit's selection constructors (verified on iOS/tvOS simulators), including two
+  undocumented behaviors: the chosen component's `-1..1` range is squeezed linearly into its band
+  of the selection axis (two components with the default boundary `0` land in `-1..0` and `0..1`)
+  rather than passed through, and `boundaryBlendDistances` have no effect. Default boundaries are
+  evenly spaced; a selection value on a boundary picks the upper component. Where Apple traps on a
+  wrong number of boundaries, this throws `IllegalArgumentException`.
+- **`remapValuesToCurve(controlPoints)`/`remapValuesToTerraces(peaks, terracesInverted)`** instead
+  of `remapValues(toCurveWithControlPoints:)`/`remapValues(toTerracesWithPeaks:terracesInverted:)`
+  (Kotlin can't overload on labels alone), and *not* Apple's output: on iOS/tvOS simulators Apple's
+  curve remap raises an `NSInvalidArgumentException` for any dictionary, and its terrace remap
+  doesn't trace terraces (not monotonic, `terracesInverted` often ignored — recorded in the sample
+  app's `GKNoiseParityTests`). Both follow the libnoise curve (cubic) and terrace (squared
+  ease-in) modules GameplayKit's noise API is modeled on instead.
 - `GKNoise.rotate`'s Euler rotation order (X then Y then Z) is *contract-conformant, not
   bit-identical*: GameplayKit doesn't document its own rotation order.
 - `GKNoiseMap.seamless` wraps grid coordinates modulo `sampleCount`, a simple tileable

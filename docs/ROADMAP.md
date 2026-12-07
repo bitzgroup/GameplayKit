@@ -67,6 +67,9 @@ rather than a literal Obj-C/Swift-to-Kotlin transliteration. In particular:
 - [x] `GKQuad` / `GKBox` — axis-aligned 2D/3D bounding regions
 - [x] `GKQuadtree` / `GKQuadtreeNode` (2D spatial partitioning)
 - [x] `GKOctree` / `GKOctreeNode` (3D spatial partitioning)
+- [x] `GKRTree` / `GKRTreeSplitStrategy` (2D bounding-rect partitioning) — added later
+      (`PARITY_GAP_PLAN.md` G2); query and removal semantics follow Apple's observed behavior,
+      result order after a split doesn't
 
 ## Phase 5 — Pathfinding
 
@@ -78,6 +81,7 @@ rather than a literal Obj-C/Swift-to-Kotlin transliteration. In particular:
 - [x] `GKGridGraphNode` / `GKGridGraph` (grid-based pathfinding, `diagonalsAllowed`)
 - [x] `GKObstacle` (base)
 - [x] `GKCircleObstacle`
+- [x] `GKSphereObstacle` — added later (`PARITY_GAP_PLAN.md` G3), for `GKAgent3D` obstacle avoidance
 - [x] `GKPolygonObstacle` — exposes `vertices: List<Vector2>` rather than GameplayKit's paired
       `vertexCount`/`vertex(at:)` accessors
 - [x] `GKObstacleGraph` (visibility graph generated from obstacles, buffer radius); vertex-offset
@@ -85,16 +89,18 @@ rather than a literal Obj-C/Swift-to-Kotlin transliteration. In particular:
 - [x] `GKMeshGraph` / `GKTriangle` / `GKMeshGraphTriangulationMode` — Delaunay-triangulated navmesh
       graph generated from obstacles (an alternative to `GKObstacleGraph`, added after initially
       being miscategorized as SceneKit-only — the real `GKMeshGraph` is purely 2D/obstacle-based,
-      just like `GKObstacleGraph`). Not generic over a custom node subclass (Apple's
-      `GKMeshGraph<NodeType>` supports one via Obj-C's dynamic class-based construction); triangulation
-      uses the classic Bowyer-Watson algorithm since GameplayKit doesn't document its own
+      just like `GKObstacleGraph`). Triangulation uses the classic Bowyer-Watson algorithm since
+      GameplayKit doesn't document its own
+- [x] Custom node classes for `GKGridGraph`/`GKMeshGraph`/`GKObstacleGraph` — a `nodeFactory`
+      parameter standing in for Apple's `nodeClass:` (added later, `PARITY_GAP_PLAN.md` G5)
 
 ## Phase 6 — Agents, Goals, and Behaviors (Steering)
 
 - [x] `GKAgent` (base, a `GKComponent`) / `GKAgent2D` / `GKAgent3D` — share one internal `Vector3`
       position/velocity/heading simulation, so steering is implemented once for both dimensions;
       `GKAgent3D.rotation` is a normalized forward-direction `Vector3` rather than GameplayKit's
-      `simd_quatf` (no other API in this port needs roll around the forward axis)
+      `simd_quatf` (no other API in this port needs roll around the forward axis). Speed, heading and
+      defaults were aligned with Apple's later (`PARITY_GAP_PLAN.md` G10)
 - [x] `GKAgentDelegate` — `agentWillUpdate`/`agentDidUpdate`, sync agent transform with owning object
 - [x] `GKPath` — 2D-only polygonal path (`points`, `radius`, `cyclical`) used by follow/stay-on-path
       goals; GameplayKit's 3D path variant is out of scope
@@ -171,8 +177,9 @@ rather than a literal Obj-C/Swift-to-Kotlin transliteration. In particular:
       Deviation: positions are this library's existing single-precision `Vector3` rather than
       GameplayKit's double-precision `vector_double3` — not worth a parallel vector type for one
       API. Not implemented: the `gradientColors`-based constructor/property (`UIColor`/`NSColor`,
-      no Android equivalent); `remapValuesToCurve`/`remapValuesToTerraces` were left out as
-      rendering-adjacent, since reclassified as planned (`PARITY_GAP_PLAN.md` G7)
+      no Android equivalent). `remapValuesToCurve`/`remapValuesToTerraces` (first left out as
+      rendering-adjacent) and the `componentNoises:selectionNoise:` constructors were added later
+      (`PARITY_GAP_PLAN.md` G6, G7), along with GameplayKit's `-1..1` clamp on sampled values
 - [x] `GKNoiseMap` — slices a finite 2D grid (`size`/`origin`/`sampleCount`) out of a `GKNoise`
       field, `value(at:)`/`setValue(_:at:)`/`interpolatedValue(at:)` (bilinear). `seamless` wraps
       grid coordinates modulo `sampleCount` (a simple tileable approximation — GameplayKit doesn't
